@@ -9,8 +9,8 @@ import { login } from "@/services/api";
 
 const quickLogins = [
   { label: "🧒 Ayaan (Child)", email: "Ayaan", password: "demo123", role: "child" },
-  { label: "👩 Sara (Parent)", email: "parent1@example.com", password: "demo123", role: "parent" },
-  { label: "🛠️ Admin", email: "admin@kukankids.com", password: "admin123", role: "admin" },
+  // { label: "👩 Sara (Parent)", email: "parent1@example.com", password: "demo123", role: "parent" },
+  // { label: "🛠️ Admin", email: "admin@kukankids.com", password: "admin123", role: "admin" },
 ];
 
 export default function LoginPage() {
