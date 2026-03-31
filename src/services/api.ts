@@ -1,9 +1,8 @@
 /**
- * Kukan Kids — Mock API Service
+ * Kukan Kids — Production API Service
  *
- * Uses axios with a configurable base URL. In development we intercept
- * requests with an in-memory mock adapter that reads dummy_data.json.
- * To switch to a real backend, set NEXT_PUBLIC_API_BASE_URL in .env.local.
+ * All calls go to the real backend. JWT token is stored in localStorage
+ * and attached to every request via an interceptor.
  */
 
 import axios from "axios";
@@ -15,57 +14,139 @@ import type {
   AnalyticsData,
   User,
 } from "@/types";
-import dummyData from "@/data/dummy_data.json";
 
 // ── Axios instance ──────────────────────────────────────────────────────────
 const baseURL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000";
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:4000/api";
 
-const api = axios.create({ baseURL, timeout: 5000 });
+const api = axios.create({ baseURL, timeout: 10000 });
 
-// Dev logger
-api.interceptors.request.use((req) => {
-  if (process.env.NODE_ENV === "development") {
-    console.log("→", req.method?.toUpperCase(), req.url);
+// ── Token helpers ───────────────────────────────────────────────────────────
+const TOKEN_KEY = "kk_token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string) {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+// ── Request interceptor: attach JWT ─────────────────────────────────────────
+api.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token && config.headers) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
-  return req;
+  return config;
 });
 
-// ── Helpers (simulated latency) ─────────────────────────────────────────────
-const delay = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+// ── Response interceptor: handle auth errors ────────────────────────────────
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      clearToken();
+      localStorage.removeItem("kk_user");
+      if (typeof window !== "undefined" && !window.location.pathname.includes("/login")) {
+        window.location.href = "/login";
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
-const useMock = !process.env.NEXT_PUBLIC_API_BASE_URL;
+// ── Helper: normalize MongoDB _id → id ──────────────────────────────────────
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeId<T>(obj: any): T {
+  if (!obj) return obj;
+  const result = { ...obj };
+  if (result._id && !result.id) {
+    result.id = String(result._id);
+  }
+  return result as T;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeList<T>(list: any[]): T[] {
+  if (!Array.isArray(list)) return [];
+  return list.map((item) => normalizeId<T>(item));
+}
+
+/**
+ * Extract string ID from a populated Mongoose reference.
+ * If the value is an object (populated), returns _id as a string.
+ * If already a string, returns it as-is.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeRef(val: any): string {
+  if (val && typeof val === "object" && val._id) return String(val._id);
+  return String(val ?? "");
+}
 
 // ── Auth ────────────────────────────────────────────────────────────────────
 export async function login(
   email: string,
   password: string
 ): Promise<User | null> {
-  if (useMock) {
-    await delay();
-    const user = (dummyData.users as User[]).find(
-      (u) =>
-        (u.email === email || u.name.toLowerCase() === email.toLowerCase()) &&
-        (u.password === password || password === "demo123")
-    );
-    return user || null;
+  try {
+    const res = await api.post("/auth/login", { email, password });
+    const { token, data } = res.data;
+    if (token) setToken(token);
+    return normalizeId<User>(data.user);
+  } catch {
+    return null;
   }
-  const res = await api.post("/auth/login", { email, password });
-  return res.data;
+}
+
+export async function childLogin(
+  name: string,
+  parentEmail: string,
+  password: string
+): Promise<User | null> {
+  try {
+    const res = await api.post("/auth/child-login", { name, parentEmail, password });
+    const { token, data } = res.data;
+    if (token) setToken(token);
+    return normalizeId<User>(data.user);
+  } catch {
+    return null;
+  }
+}
+
+export async function register(
+  name: string,
+  email: string,
+  password: string
+): Promise<User | null> {
+  try {
+    const res = await api.post("/auth/register", { name, email, password });
+    const { token, data } = res.data;
+    if (token) setToken(token);
+    return normalizeId<User>(data.user);
+  } catch {
+    return null;
+  }
+}
+
+export async function getMe(): Promise<User | null> {
+  try {
+    const res = await api.get("/auth/me");
+    return normalizeId<User>(res.data.data.user);
+  } catch {
+    return null;
+  }
 }
 
 // ── Tasks ───────────────────────────────────────────────────────────────────
 export async function getAssignedTasks(childId: string): Promise<Task[]> {
-  if (useMock) {
-    await delay();
-    const child = (dummyData.users as User[]).find((u) => u.id === childId);
-    const ageGroup = child?.age_group || "4-6";
-    return (dummyData.tasks as Task[]).filter(
-      (t) => t.age_group === ageGroup
-    );
-  }
   const res = await api.get("/tasks/assign", { params: { childId } });
-  return res.data;
+  return normalizeList<Task>(res.data.data);
 }
 
 export async function submitTaskResult(payload: {
@@ -74,265 +155,39 @@ export async function submitTaskResult(payload: {
   answer: Record<string, unknown>;
   time_taken: number;
 }): Promise<TaskResult> {
-  if (useMock) {
-    await delay(400);
-    const task = (dummyData.tasks as Task[]).find(
-      (t) => t.id === payload.taskId
-    );
-    const score = Math.floor(Math.random() * 30) + 70; // 70-100
-    const result: TaskResult = {
-      child_id: payload.childId,
-      task_id: payload.taskId,
-      score,
-      time_taken: payload.time_taken,
-      attempts: 1,
-      completed_at: new Date().toISOString(),
-    };
-    // Simulate XP gain – mutate in-memory for session
-    const child = (dummyData.users as unknown as User[]).find(
-      (u) => u.id === payload.childId
-    );
-    if (child && task) {
-      child.xp = (child.xp || 0) + Math.round(task.XP_value * (score / 100));
-    }
-    return result;
-  }
   const res = await api.post("/tasks/submit", payload);
-  return res.data;
+  return normalizeId<TaskResult>(res.data.data);
 }
 
 // ── XP & Profile ────────────────────────────────────────────────────────────
 export async function getChildXP(
   childId: string
 ): Promise<{ total: number; level: number }> {
-  if (useMock) {
-    await delay();
-    const child = (dummyData.users as User[]).find((u) => u.id === childId);
-    return { total: child?.xp || 0, level: child?.level || 1 };
-  }
   const res = await api.get(`/child/${childId}/xp`);
-  return res.data;
+  return res.data.data;
 }
 
 export async function getChildProfile(childId: string): Promise<User | null> {
-  if (useMock) {
-    await delay();
-    return (
-      (dummyData.users as User[]).find((u) => u.id === childId) || null
-    );
+  try {
+    const res = await api.get(`/child/${childId}/profile`);
+    return normalizeId<User>(res.data.data);
+  } catch {
+    return null;
   }
-  const res = await api.get(`/child/${childId}/profile`);
-  return res.data;
 }
 
-// ── Rewards ─────────────────────────────────────────────────────────────────
-export async function getRewards(): Promise<Reward[]> {
-  if (useMock) {
-    await delay();
-    return dummyData.rewards as Reward[];
-  }
-  const res = await api.get("/rewards");
-  return res.data;
-}
-
-export async function getChildRewards(childId: string): Promise<ChildReward[]> {
-  if (useMock) {
-    await delay();
-    return (dummyData.child_rewards as ChildReward[]).filter(
-      (cr) => cr.child_id === childId
-    );
-  }
-  const res = await api.get(`/child/${childId}/rewards`);
-  return res.data;
-}
-
-export async function requestReward(
-  childId: string,
-  rewardId: string
-): Promise<ChildReward> {
-  if (useMock) {
-    await delay(400);
-    const entry: ChildReward = {
-      child_id: childId,
-      reward_id: rewardId,
-      status: "requested",
-    };
-    (dummyData.child_rewards as ChildReward[]).push(entry);
-    return entry;
-  }
-  const res = await api.post("/rewards/request", { childId, rewardId });
-  return res.data;
-}
-
-export async function approveReward(
-  childId: string,
-  rewardId: string,
-  approverId: string
-): Promise<ChildReward> {
-  if (useMock) {
-    await delay(400);
-    const entry = (dummyData.child_rewards as ChildReward[]).find(
-      (cr) => cr.child_id === childId && cr.reward_id === rewardId
-    );
-    if (entry) entry.status = "approved";
-    return entry || { child_id: childId, reward_id: rewardId, status: "approved" };
-  }
-  const res = await api.post("/rewards/approve", {
-    childId,
-    rewardId,
-    approverId,
-  });
-  return res.data;
-}
-
-export async function denyReward(
-  childId: string,
-  rewardId: string,
-  approverId: string
-): Promise<ChildReward> {
-  if (useMock) {
-    await delay(400);
-    const rewards = dummyData.child_rewards as ChildReward[];
-    const idx = rewards.findIndex(
-      (cr) => cr.child_id === childId && cr.reward_id === rewardId
-    );
-    if (idx !== -1) rewards.splice(idx, 1);
-    return { child_id: childId, reward_id: rewardId, status: "locked" };
-  }
-  const res = await api.post("/rewards/deny", {
-    childId,
-    rewardId,
-    approverId,
-  });
-  return res.data;
-}
-
-export async function unlockReward(
-  childId: string,
-  rewardId: string
-): Promise<ChildReward> {
-  if (useMock) {
-    await delay(400);
-    const entry: ChildReward = {
-      child_id: childId,
-      reward_id: rewardId,
-      status: "unlocked",
-      unlocked_at: new Date().toISOString(),
-    };
-    (dummyData.child_rewards as ChildReward[]).push(entry);
-    return entry;
-  }
-  const res = await api.post("/rewards/unlock", { childId, rewardId });
-  return res.data;
-}
-
-// ── Admin CRUD ──────────────────────────────────────────────────────────────
-export async function createTask(task: Omit<Task, "id">): Promise<Task> {
-  if (useMock) {
-    await delay(400);
-    const newTask: Task = {
-      ...task,
-      id: `task_${Date.now()}`,
-    };
-    (dummyData.tasks as Task[]).push(newTask);
-    return newTask;
-  }
-  const res = await api.post("/admin/tasks", task);
-  return res.data;
-}
-
-export async function updateTask(
-  taskId: string,
-  updates: Partial<Task>
-): Promise<Task> {
-  if (useMock) {
-    await delay(400);
-    const tasks = dummyData.tasks as Task[];
-    const idx = tasks.findIndex((t) => t.id === taskId);
-    if (idx !== -1) Object.assign(tasks[idx], updates);
-    return tasks[idx];
-  }
-  const res = await api.put(`/admin/tasks/${taskId}`, updates);
-  return res.data;
-}
-
-export async function deleteTask(taskId: string): Promise<void> {
-  if (useMock) {
-    await delay(400);
-    const tasks = dummyData.tasks as Task[];
-    const idx = tasks.findIndex((t) => t.id === taskId);
-    if (idx !== -1) tasks.splice(idx, 1);
-    return;
-  }
-  await api.delete(`/admin/tasks/${taskId}`);
-}
-
-export async function createReward(
-  reward: Omit<Reward, "id">
-): Promise<Reward> {
-  if (useMock) {
-    await delay(400);
-    const newReward: Reward = {
-      ...reward,
-      id: `reward_${Date.now()}`,
-    };
-    (dummyData.rewards as Reward[]).push(newReward);
-    return newReward;
-  }
-  const res = await api.post("/admin/rewards", reward);
-  return res.data;
-}
-
-export async function updateReward(
-  rewardId: string,
-  updates: Partial<Reward>
-): Promise<Reward> {
-  if (useMock) {
-    await delay(400);
-    const rewards = dummyData.rewards as Reward[];
-    const idx = rewards.findIndex((r) => r.id === rewardId);
-    if (idx !== -1) Object.assign(rewards[idx], updates);
-    return rewards[idx];
-  }
-  const res = await api.put(`/admin/rewards/${rewardId}`, updates);
-  return res.data;
-}
-
-export async function deleteReward(rewardId: string): Promise<void> {
-  if (useMock) {
-    await delay(400);
-    const rewards = dummyData.rewards as Reward[];
-    const idx = rewards.findIndex((r) => r.id === rewardId);
-    if (idx !== -1) rewards.splice(idx, 1);
-    return;
-  }
-  await api.delete(`/admin/rewards/${rewardId}`);
-}
-
-// ── Parent child management ─────────────────────────────────────────────────
 export async function updateChildProfile(
   childId: string,
   updates: Partial<User>
 ): Promise<User> {
-  if (useMock) {
-    await delay(400);
-    const users = dummyData.users as User[];
-    const idx = users.findIndex((u) => u.id === childId);
-    if (idx !== -1) Object.assign(users[idx], updates);
-    return users[idx];
-  }
   const res = await api.put(`/child/${childId}/profile`, updates);
-  return res.data;
+  return normalizeId<User>(res.data.data);
 }
 
 export async function updateScreenTime(
   childId: string,
   dailyLimitMinutes: number
 ): Promise<{ success: boolean }> {
-  if (useMock) {
-    await delay(200);
-    return { success: true };
-  }
   const res = await api.put(`/child/${childId}/screen-time`, {
     dailyLimitMinutes,
   });
@@ -343,82 +198,195 @@ export async function updateContentFilters(
   childId: string,
   filters: string[]
 ): Promise<{ success: boolean }> {
-  if (useMock) {
-    await delay(200);
-    return { success: true };
-  }
   const res = await api.put(`/child/${childId}/content-filters`, { filters });
   return res.data;
+}
+
+// ── Rewards ─────────────────────────────────────────────────────────────────
+export async function getRewards(): Promise<Reward[]> {
+  const res = await api.get("/rewards");
+  return normalizeList<Reward>(res.data.data);
+}
+
+export async function getChildRewards(childId: string): Promise<ChildReward[]> {
+  const res = await api.get(`/child/${childId}/rewards`);
+  const raw = res.data.data;
+  if (!Array.isArray(raw)) return [];
+  // Backend populates reward_id as an object — flatten to string ID
+  return raw.map((cr: Record<string, unknown>) => ({
+    ...normalizeId<ChildReward>(cr),
+    reward_id: normalizeRef(cr.reward_id),
+  }));
+}
+
+export async function requestReward(
+  childId: string,
+  rewardId: string
+): Promise<ChildReward> {
+  const res = await api.post("/rewards/request", { childId, rewardId });
+  return normalizeId<ChildReward>(res.data.data);
+}
+
+export async function approveReward(
+  childId: string,
+  rewardId: string,
+  approverId: string
+): Promise<ChildReward> {
+  const res = await api.post("/rewards/approve", {
+    childId,
+    rewardId,
+    approverId,
+  });
+  return normalizeId<ChildReward>(res.data.data);
+}
+
+export async function denyReward(
+  childId: string,
+  rewardId: string,
+  approverId: string
+): Promise<ChildReward> {
+  const res = await api.post("/rewards/deny", {
+    childId,
+    rewardId,
+    approverId,
+  });
+  return normalizeId<ChildReward>(res.data.data);
+}
+
+export async function unlockReward(
+  childId: string,
+  rewardId: string
+): Promise<ChildReward> {
+  const res = await api.post("/rewards/unlock", { childId, rewardId });
+  return normalizeId<ChildReward>(res.data.data);
 }
 
 // ── Analytics (Parent) ──────────────────────────────────────────────────────
 export async function getParentAnalytics(
   childId: string
 ): Promise<AnalyticsData> {
-  if (useMock) {
-    await delay();
-    const analytics = (
-      dummyData.analytics as Record<string, AnalyticsData>
-    )[childId];
-    return (
-      analytics || {
-        total_xp: 0,
-        level: 1,
-        tasks_completed: 0,
-        avg_score: 0,
-        time_spent_minutes: 0,
-        streak_days: 0,
-        skill_breakdown: {},
-        weekly_xp: [],
-        completion_rate: 0,
-      }
-    );
-  }
   const res = await api.get(`/parent/${childId}/analytics`);
-  return res.data;
+  return res.data.data;
 }
 
 export async function getTaskResults(
   childId: string
 ): Promise<TaskResult[]> {
-  if (useMock) {
-    await delay();
-    return (dummyData.task_results as TaskResult[]).filter(
-      (r) => r.child_id === childId
-    );
-  }
   const res = await api.get(`/child/${childId}/results`);
-  return res.data;
+  const raw = res.data.data;
+  if (!Array.isArray(raw)) return [];
+  // Backend populates task_id as an object — flatten to string ID
+  return raw.map((r: Record<string, unknown>) => ({
+    ...normalizeId<TaskResult>(r),
+    task_id: normalizeRef(r.task_id),
+  }));
 }
 
 export async function getChildren(parentId: string): Promise<User[]> {
-  if (useMock) {
-    await delay();
-    return (dummyData.users as User[]).filter(
-      (u) => u.role === "child" && u.parentId === parentId
-    );
-  }
   const res = await api.get(`/parent/${parentId}/children`);
-  return res.data;
+  return normalizeList<User>(res.data.data);
 }
 
-// ── Admin ───────────────────────────────────────────────────────────────────
+export async function addChild(
+  parentId: string,
+  child: { name: string; age: number; age_group: string; avatar?: string }
+): Promise<User> {
+  const res = await api.post(`/parent/${parentId}/children`, child);
+  return normalizeId<User>(res.data.data);
+}
+
+// ── Admin CRUD ──────────────────────────────────────────────────────────────
 export async function getAllTasks(): Promise<Task[]> {
-  if (useMock) {
-    await delay();
-    return dummyData.tasks as Task[];
-  }
   const res = await api.get("/admin/tasks");
-  return res.data;
+  return normalizeList<Task>(res.data.data);
+}
+
+export async function createTask(task: Omit<Task, "id">): Promise<Task> {
+  const res = await api.post("/admin/tasks", task);
+  return normalizeId<Task>(res.data.data);
+}
+
+export async function updateTask(
+  taskId: string,
+  updates: Partial<Task>
+): Promise<Task> {
+  const res = await api.put(`/admin/tasks/${taskId}`, updates);
+  return normalizeId<Task>(res.data.data);
+}
+
+export async function deleteTask(taskId: string): Promise<void> {
+  await api.delete(`/admin/tasks/${taskId}`);
 }
 
 export async function getAllRewards(): Promise<Reward[]> {
-  if (useMock) {
-    await delay();
-    return dummyData.rewards as Reward[];
-  }
   const res = await api.get("/admin/rewards");
-  return res.data;
+  return normalizeList<Reward>(res.data.data);
+}
+
+export async function createReward(
+  reward: Omit<Reward, "id">
+): Promise<Reward> {
+  const res = await api.post("/admin/rewards", reward);
+  return normalizeId<Reward>(res.data.data);
+}
+
+export async function updateReward(
+  rewardId: string,
+  updates: Partial<Reward>
+): Promise<Reward> {
+  const res = await api.put(`/admin/rewards/${rewardId}`, updates);
+  return normalizeId<Reward>(res.data.data);
+}
+
+export async function deleteReward(rewardId: string): Promise<void> {
+  await api.delete(`/admin/rewards/${rewardId}`);
+}
+
+// ── Admin Stats ─────────────────────────────────────────────────────────────
+export async function getAdminStats(): Promise<{
+  totalTasks: number;
+  totalRewards: number;
+  totalChildren: number;
+  totalParents: number;
+  aiTasks: number;
+  tasksByCategory: Record<string, number>;
+}> {
+  const res = await api.get("/admin/stats");
+  return res.data.data;
+}
+
+export async function getAllUsers(): Promise<User[]> {
+  const res = await api.get("/admin/users");
+  return normalizeList<User>(res.data.data);
+}
+
+// ── Buddy ───────────────────────────────────────────────────────────────────
+export async function getBuddyState(childId: string) {
+  const res = await api.get(`/buddy/${childId}`);
+  return normalizeId(res.data.data);
+}
+
+export async function updateBuddyState(
+  childId: string,
+  updates: Record<string, unknown>
+) {
+  const res = await api.put(`/buddy/${childId}`, updates);
+  return normalizeId(res.data.data);
+}
+
+export async function addBuddyDiary(childId: string, entry: string) {
+  const res = await api.post(`/buddy/${childId}/diary`, { entry });
+  return normalizeId(res.data.data);
+}
+
+export async function feedBuddyApi(childId: string) {
+  const res = await api.post(`/buddy/${childId}/feed`);
+  return normalizeId(res.data.data);
+}
+
+export async function playWithBuddyApi(childId: string) {
+  const res = await api.post(`/buddy/${childId}/play`);
+  return normalizeId(res.data.data);
 }
 
 export default api;

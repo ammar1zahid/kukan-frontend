@@ -106,7 +106,7 @@ export default function ChildLayout({
           {/* Exit button */}
           <div className="p-4 border-t border-kk-border">
             <button
-              onClick={() => { logout(); window.location.href = "/login"; }}
+              onClick={() => { logout(); router.push("/login"); }}
               className="w-full flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-kk-text-muted hover:text-kk-danger hover:bg-red-50 transition-colors"
             >
               <span>🚪</span> Log Out
@@ -133,7 +133,7 @@ export default function ChildLayout({
                 </div>
               </div>
               <button
-                onClick={() => { logout(); window.location.href = "/login"; }}
+                onClick={() => { logout(); router.push("/login"); }}
                 className="text-xs text-kk-text-muted hover:text-kk-danger px-2 py-1 rounded-lg hover:bg-red-50 transition-colors"
               >
                 Exit

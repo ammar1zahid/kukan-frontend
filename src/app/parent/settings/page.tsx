@@ -3,8 +3,6 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useRouter } from "next/navigation";
-import ParentSidebar from "@/components/ParentSidebar";
-import ParentMobileNav from "@/components/ParentMobileNav";
 import {
   getChildren,
   updateChildProfile,
@@ -95,18 +93,15 @@ export default function ParentSettingsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-kk-bg flex">
-      <ParentSidebar />
-      <main className="flex-1 md:ml-56 pb-20 md:pb-0">
-        <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-          <div>
-            <h1 className="text-2xl font-bold text-kk-text-primary">
-              Settings
-            </h1>
-            <p className="text-sm text-kk-text-secondary mt-0.5">
-              Manage your account and child profiles
-            </p>
-          </div>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-kk-text-primary">
+          Settings
+        </h1>
+        <p className="text-sm text-kk-text-secondary mt-0.5">
+          Manage your account and child profiles
+        </p>
+      </div>
 
           {saveMsg && (
             <motion.div
@@ -368,24 +363,21 @@ export default function ParentSettingsPage() {
             ))}
           </section>
 
-          {/* Data & Privacy */}
-          <section className="bg-white rounded-2xl p-5 shadow-sm">
-            <h2 className="text-base font-semibold text-kk-text-primary mb-4">
-              🔒 Data & Privacy
-            </h2>
-            <div className="space-y-3">
-              <button className="text-sm text-kk-primary hover:underline">
-                Download all data (GDPR)
-              </button>
-              <br />
-              <button className="text-sm text-kk-danger hover:underline">
-                Delete account & data
-              </button>
-            </div>
-          </section>
+      {/* Data & Privacy */}
+      <section className="bg-white rounded-2xl p-5 shadow-sm">
+        <h2 className="text-base font-semibold text-kk-text-primary mb-4">
+          🔒 Data & Privacy
+        </h2>
+        <div className="space-y-3">
+          <button className="text-sm text-kk-primary hover:underline">
+            Download all data (GDPR)
+          </button>
+          <br />
+          <button className="text-sm text-kk-danger hover:underline">
+            Delete account & data
+          </button>
         </div>
-      </main>
-      <ParentMobileNav />
+      </section>
     </div>
   );
 }

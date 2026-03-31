@@ -120,7 +120,7 @@ function generateMCQ(task: Task) {
   };
 
   const pool = sets[task.skill_category] || sets.logic;
-  const idx = task.id.split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) % pool.length;
+  const idx = (task.id ?? "").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) % pool.length;
   return pool[idx];
 }
 
@@ -145,7 +145,7 @@ function generateDragDrop(task: Task) {
     ],
   };
   const pool = sets[task.skill_category] || sets.logic;
-  const idx = task.id.split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) % pool.length;
+  const idx = (task.id ?? "").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) % pool.length;
   return pool[idx];
 }
 
@@ -157,7 +157,7 @@ function generateMemorySequence(task: Task) {
     ["🐶", "🐱", "🐰", "🐸"],
     ["🍎", "🍊", "🍋", "🍇"],
   ];
-  const idx = task.id.split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) % sequences.length;
+  const idx = (task.id ?? "").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0) % sequences.length;
   return sequences[idx];
 }
 

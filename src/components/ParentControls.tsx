@@ -8,6 +8,7 @@ import {
   getChildren,
   approveReward,
   denyReward,
+  updateScreenTime,
 } from "@/services/api";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -177,12 +178,14 @@ export default function ParentControls({ parentId }: ParentControlsProps) {
               max={120}
               step={15}
               value={timeLimits[child.id] || 60}
-              onChange={(e) =>
+              onChange={(e) => {
+                const val = Number(e.target.value);
                 setTimeLimits((prev) => ({
                   ...prev,
-                  [child.id]: Number(e.target.value),
-                }))
-              }
+                  [child.id]: val,
+                }));
+                updateScreenTime(child.id, val).catch(() => {});
+              }}
               className="flex-1 accent-kk-primary"
             />
             <span className="text-sm text-kk-text-secondary w-16 text-right">

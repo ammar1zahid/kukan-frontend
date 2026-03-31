@@ -37,7 +37,10 @@ export interface TaskResult {
   score: number;
   time_taken: number;
   attempts: number;
+  xp_earned?: number;
   completed_at: string;
+  // populated task data (from backend populate)
+  task?: Partial<Task>;
 }
 
 export interface Reward {

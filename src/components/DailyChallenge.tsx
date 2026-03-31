@@ -143,10 +143,13 @@ export default function DailyChallenge({ onXPGain }: DailyChallengeProps) {
       finishChallenge(speedScore, speedTotal);
       return;
     }
-    const t = setInterval(() => setSpeedTimeLeft((s) => s - 1), 1000);
+    const t = setInterval(() => setSpeedTimeLeft((s) => {
+      if (s <= 1) { clearInterval(t); return 0; }
+      return s - 1;
+    }), 1000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, speedTimeLeft, challenge.type]);
+  }, [phase, challenge.type]);
 
   /* ── Word chain timer ── */
   useEffect(() => {

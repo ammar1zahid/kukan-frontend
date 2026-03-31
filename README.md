@@ -86,29 +86,26 @@ src/
 │   ├── ParentSidebar.tsx      # Desktop sidebar for parent
 │   └── ParentMobileNav.tsx    # Mobile nav for parent
 ├── context/
-│   └── AuthContext.tsx         # Mock auth state (localStorage)
+│   ├── AuthContext.tsx         # JWT-based auth (localStorage token)
+│   └── BuddyContext.tsx        # Learning buddy state (synced with backend)
 ├── services/
-│   └── api.ts                  # axios-based mock API layer
-├── data/
-│   └── dummy_data.json         # Fixture data
+│   └── api.ts                  # Axios API layer (all calls to Express backend)
 └── types/
     └── index.ts                # TypeScript type definitions
 ```
 
-## Mock API
+## Backend Integration
 
-The app uses an in-memory mock API (`src/services/api.ts`) that reads from `dummy_data.json` with simulated latency (~300ms). No backend server is needed.
+The frontend connects to the Express/MongoDB backend via `src/services/api.ts`. All data comes from the real backend — no mock or dummy data is used.
 
-### Switching to Real Backend
-
-Set the environment variable to point to your backend:
+### Setup
 
 ```bash
 # .env.local
-NEXT_PUBLIC_API_BASE_URL=https://api.kukankids.com
+NEXT_PUBLIC_API_BASE_URL=http://localhost:4000/api
 ```
 
-When `NEXT_PUBLIC_API_BASE_URL` is set, the mock layer is bypassed and all calls go to the real API.
+JWT tokens are stored in `localStorage` (`kk_token`) and attached to every request via an Axios interceptor. On 401 responses, the token is cleared and the user is redirected to `/login`.
 
 ### Available API Functions
 

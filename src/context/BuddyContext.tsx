@@ -1,6 +1,14 @@
 "use client";
 
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
+import { useAuth } from "@/context/AuthContext";
+import {
+  getBuddyState as fetchBuddyState,
+  updateBuddyState as patchBuddyState,
+  addBuddyDiary,
+  feedBuddyApi,
+  playWithBuddyApi,
+} from "@/services/api";
 
 /* ── Evolution stages ── */
 export const BUDDY_STAGES = [
@@ -185,16 +193,81 @@ function saveState(state: BuddyState) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* ignore */ }
 }
 
+/** Merge backend BuddyState fields into local state */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mergeBackendState(local: BuddyState, remote: any): BuddyState {
+  if (!remote) return local;
+  return {
+    ...local,
+    totalXP: remote.totalXP ?? local.totalXP,
+    mood: remote.mood ?? local.mood,
+    happiness: remote.happiness ?? local.happiness,
+    energy: remote.energy ?? local.energy,
+    hunger: remote.hunger ?? local.hunger,
+    ownedAccessories: remote.ownedAccessories ?? local.ownedAccessories,
+    equippedAccessories: remote.equippedAccessories ?? local.equippedAccessories,
+    currentHabitat: remote.currentHabitat ?? local.currentHabitat,
+    ownedHabitats: remote.ownedHabitats ?? local.ownedHabitats,
+    tasksCompletedToday: remote.tasksCompletedToday ?? local.tasksCompletedToday,
+    lastFedTime: remote.lastFedTime ? new Date(remote.lastFedTime).getTime() : local.lastFedTime,
+    lastPlayedTime: remote.lastPlayedTime ? new Date(remote.lastPlayedTime).getTime() : local.lastPlayedTime,
+    diary: remote.diary?.length
+      ? remote.diary.map((d: { date: string; entry: string }, i: number) => ({
+          id: i,
+          date: new Date(d.date).toLocaleString(),
+          text: d.entry,
+          emoji: "📝",
+          type: "task" as const,
+        }))
+      : local.diary,
+  };
+}
+
 export function BuddyProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
   const [buddy, setBuddy] = useState<BuddyState>(loadState);
   const speechTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const childId = user?.role === "child" ? user.id : null;
 
   // Derive stage
   const stage = getBuddyStage(buddy.totalXP);
   const nextStage = getNextBuddyStage(buddy.totalXP);
 
-  // Persist on change
+  // Persist locally on change
   useEffect(() => { saveState(buddy); }, [buddy]);
+
+  // Load from backend on mount / child change
+  useEffect(() => {
+    if (!childId) return;
+    fetchBuddyState(childId)
+      .then((remote) => {
+        setBuddy((prev) => mergeBackendState(prev, remote));
+      })
+      .catch(() => { /* offline or no buddy yet — use local */ });
+  }, [childId]);
+
+  // Debounced sync to backend: after any local change, push key fields to backend
+  useEffect(() => {
+    if (!childId) return;
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(() => {
+      patchBuddyState(childId, {
+        mood: buddy.mood,
+        happiness: buddy.happiness,
+        energy: buddy.energy,
+        hunger: buddy.hunger,
+        ownedAccessories: buddy.ownedAccessories,
+        equippedAccessories: buddy.equippedAccessories,
+        currentHabitat: buddy.currentHabitat,
+        ownedHabitats: buddy.ownedHabitats,
+        tasksCompletedToday: buddy.tasksCompletedToday,
+      }).catch(() => { /* silent: offline fallback */ });
+    }, 3000); // debounce 3s
+    return () => { if (syncTimer.current) clearTimeout(syncTimer.current); };
+  }, [childId, buddy.mood, buddy.happiness, buddy.energy, buddy.hunger,
+      buddy.ownedAccessories, buddy.equippedAccessories,
+      buddy.currentHabitat, buddy.ownedHabitats, buddy.tasksCompletedToday]);
 
   // Mood engine: auto-update mood based on stats
   useEffect(() => {
@@ -257,7 +330,8 @@ export function BuddyProvider({ children }: { children: React.ReactNode }) {
       mood: "happy" as BuddyMood,
     }));
     showSpeech("Yummy! That was delicious! 😋", 2500);
-  }, [showSpeech]);
+    if (childId) feedBuddyApi(childId).catch(() => {});
+  }, [showSpeech, childId]);
 
   const playWithBuddy = useCallback(() => {
     setBuddy((b) => ({
@@ -268,7 +342,8 @@ export function BuddyProvider({ children }: { children: React.ReactNode }) {
       mood: "excited" as BuddyMood,
     }));
     showSpeech("Wheee! That was so fun! 🎉", 2500);
-  }, [showSpeech]);
+    if (childId) playWithBuddyApi(childId).catch(() => {});
+  }, [showSpeech, childId]);
 
   const petBuddy = useCallback(() => {
     setBuddy((b) => ({
@@ -302,7 +377,7 @@ export function BuddyProvider({ children }: { children: React.ReactNode }) {
     setBuddy((b) => {
       if (b.ownedAccessories.includes(name) || b.totalXP < acc.xpCost) return b;
       success = true;
-      return { ...b, ownedAccessories: [...b.ownedAccessories, name] };
+      return { ...b, ownedAccessories: [...b.ownedAccessories, name], totalXP: b.totalXP - acc.xpCost };
     });
     return success;
   }, []);
@@ -323,7 +398,7 @@ export function BuddyProvider({ children }: { children: React.ReactNode }) {
     setBuddy((b) => {
       if (b.ownedHabitats.includes(id) || b.totalXP < hab.cost) return b;
       success = true;
-      return { ...b, ownedHabitats: [...b.ownedHabitats, id] };
+      return { ...b, ownedHabitats: [...b.ownedHabitats, id], totalXP: b.totalXP - hab.cost };
     });
     return success;
   }, []);
@@ -340,7 +415,8 @@ export function BuddyProvider({ children }: { children: React.ReactNode }) {
         ...b.diary.slice(0, 49), // keep last 50
       ],
     }));
-  }, []);
+    if (childId) addBuddyDiary(childId, text).catch(() => {});
+  }, [childId]);
 
   // ── Task companion actions ──
   const onTaskStart = useCallback(() => {
